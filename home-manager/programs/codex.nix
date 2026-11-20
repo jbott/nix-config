@@ -20,7 +20,14 @@ in {
     # so declared settings are merged into the writable file at activation
     # rather than linked from the store.
     mutableSettings = true;
-    settings.tui.status_line = statusLine;
+    settings = {
+      # Keep each CLI session in-process instead of sharing one background
+      # app-server daemon, which would leak the first terminal's HC_TERMINAL_ID
+      # (and other per-terminal env) into every other herdr-core session.
+      features.daemon_auto_start = false;
+
+      tui.status_line = statusLine;
+    };
 
     # Same set claude-code gets; home-manager symlinks each entry individually
     # into ~/.codex/skills, so codex's bundled .system skills stay put.
