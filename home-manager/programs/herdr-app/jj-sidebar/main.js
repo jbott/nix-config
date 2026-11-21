@@ -16,7 +16,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, focused, run, openOverlay, notify, exec, hc, home, theme, shared, setShared, setAgentOrder, watchFolder, nextCommand, window, layout, props, updates } from "herdr";
-import { status as jjStatus } from "./jj.js";
+import { status as jjStatus, bin } from "./jj.js";
 
 // Prints "[repo] workspace/subfolder" for a folder in a jj workspace or git worktree.
 const JJ_TITLE = "@jjTitle@";
@@ -50,6 +50,18 @@ function place(s, ps) {
 }
 const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
+
+async function rpc(hcBin, method, params) {
+  const req = `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: {} })}\n${JSON.stringify({ jsonrpc: "2.0", id: 2, method, params })}\n`;
+  const r = await exec("sh", ["-c", 'printf "%s" "$1" | "$2" connect', "sh", req, hcBin]);
+  if (r.code !== 0) return null;
+  for (const line of r.stdout.split("\n")) {
+    if (!line.trim()) continue;
+    const msg = JSON.parse(line);
+    if (msg.id === 2) return msg;
+  }
+  return null;
+}
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
@@ -129,6 +141,8 @@ export default class Sidebar extends View {
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its where() at the last look
+    this.folderSync = {}; // space -> { want, at }
+    this.syncingFolders = false;
     this.watching = new Set(); // local repos' git folders
     // Spaces made while this runs wait (at most a moment) for their git, so a
     // worktree appears under its repo instead of jumping there.
@@ -199,6 +213,7 @@ export default class Sidebar extends View {
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes());
     if (due.size) this.refreshGit(due, cx);
+    this.syncFolders(cx);
     if (sp.some((s) => !this.shown.has(s.id))) cx.notify();
   }
 
@@ -266,8 +281,71 @@ export default class Sidebar extends View {
       const used = new Set(Object.values(this.git).filter(Boolean).map((g) => JSON.parse(g.repo)).filter(([on]) => !on).map(([, repo]) => repo));
       for (const repo of this.watching) if (!used.has(repo)) this.watching.delete(repo);
       this.refreshing = false;
+      this.syncFolders(cx);
       cx.notify();
     });
+  }
+
+  // herdr-app never updates space.folder after creation; iOS spawns new shells
+  // there, so keep it synced to the space's root repo (or live folder outside git).
+  syncFolders(cx) {
+    if (this.syncingFolders) return;
+    const now = Date.now();
+    const sp = spaces(), ps = panes();
+    const liveIds = new Set(sp.map((s) => s.id));
+    for (const id of Object.keys(this.folderSync)) if (!liveIds.has(id)) delete this.folderSync[id];
+    const byMachine = new Map();
+    for (const s of sp) {
+      const cwd = place(s, ps);
+      if (!cwd) continue;
+      const key = JSON.stringify([s.machine ?? null, cwd]);
+      if (!(key in this.git) || this.unsure.has(key)) continue;
+      const want = this.git[key]?.root ?? cwd;
+      if (!want || s.folder === want) continue;
+      const prev = this.folderSync[s.id];
+      if (prev && prev.want === want && now - prev.at < 30000) continue;
+      const m = s.machine ?? null;
+      if (m && machines().find((k) => k.name === m)?.layout !== "ready") continue;
+      const id = m && s.id.startsWith(`${m}/`) ? s.id.slice(m.length + 1) : s.id;
+      if (!byMachine.has(m)) byMachine.set(m, []);
+      byMachine.get(m).push({ id, fullId: s.id, want });
+    }
+    if (!byMachine.size) return;
+    this.syncingFolders = true;
+    cx.spawn(async () => {
+      try {
+        const hcBin = await bin("hc");
+        if (!hcBin) return;
+        for (const [m, edits] of byMachine) {
+          for (const e of edits) this.folderSync[e.fullId] = { want: e.want, at: Date.now() };
+          await this.applyFolderEdits(hcBin, m, edits);
+        }
+      } catch {} finally {
+        this.syncingFolders = false;
+      }
+    });
+  }
+
+  async applyFolderEdits(hcBin, machine, edits) {
+    const on = machine ? { on: machine } : {};
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const got = await rpc(hcBin, "doc.get", { name: "herdr-app", ...on });
+      const doc = got?.result;
+      if (!doc?.value || !Array.isArray(doc.value.spaces)) return;
+      const map = new Map(edits.map((e) => [e.id, e.want]));
+      let changed = false;
+      for (const s of doc.value.spaces) {
+        const want = map.get(s.id);
+        if (want && s.folder !== want) {
+          s.folder = want;
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      const saved = await rpc(hcBin, "doc.set", { name: "herdr-app", value: doc.value, version: doc.version, ...on });
+      if (saved?.result) return;
+      if (saved?.error?.data?.kind !== "conflict") return;
+    }
   }
 
   // One place's git: branch, ahead/behind, its repo.
@@ -288,9 +366,11 @@ export default class Sidebar extends View {
       // The repo's own .git folder names it; a worktree's top differs from it.
       const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
       const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on });
+      const topDir = top.stdout.trim();
       const repo = common.stdout.trim();
-      const name = repo.endsWith("/.git") ? base(repo.slice(0, -5)) : base(repo).replace(/\.git$/, "");
-      const info = { name, branch: null, ahead: 0, behind: 0, repo: JSON.stringify([on, repo]), linked: repo !== `${top.stdout.trim()}/.git` };
+      const root = repo.endsWith("/.git") ? repo.slice(0, -5) : topDir || null;
+      const name = repo.endsWith("/.git") ? base(root) : base(repo).replace(/\.git$/, "");
+      const info = { name, branch: null, ahead: 0, behind: 0, repo: JSON.stringify([on, repo]), root, linked: repo !== `${topDir}/.git` };
       for (const line of r.stdout.split("\n")) {
         if (line.startsWith("# branch.head ")) info.branch = line.slice(14);
         else if (line.startsWith("# branch.ab ")) {

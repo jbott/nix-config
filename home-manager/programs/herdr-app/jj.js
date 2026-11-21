@@ -15,7 +15,7 @@ const FIND = `
 
 // A machine that couldn't be reached isn't cached.
 const bins = new Map();
-function bin(name, on) {
+export function bin(name, on) {
   const key = `${on ?? ""}\u0000${name}`;
   if (!bins.has(key)) {
     bins.set(key, exec("sh", ["-c", FIND, "sh", name], { on }).then(
