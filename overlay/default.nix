@@ -1,4 +1,5 @@
 {crane}: (self: super: {
+  ac-awake = self.callPackage ../services/ac-awake/package.nix {};
   dd-cli = self.callPackage ./pkgs/dd-cli {};
   deploy-nixos = self.callPackage ./pkgs/deploy-nixos {};
   # cargoSetupHook now forces system libraries, so zstd-sys looks for zstd with

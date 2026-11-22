@@ -150,7 +150,7 @@
     # dd-cli (no aarch64-linux binary) don't break evaluation elsewhere.
     packages = forAllSystems ({pkgs, ...}:
       nixpkgs.lib.filterAttrs (_: nixpkgs.lib.meta.availableOn pkgs.stdenv.hostPlatform) {
-        inherit (pkgs) claude-code dd-cli deploy-nixos fast-nix-gc finicky glab-jj homekey-reader jj-hunk-tool jj-skill jjw;
+        inherit (pkgs) ac-awake claude-code dd-cli deploy-nixos fast-nix-gc finicky glab-jj homekey-reader jj-hunk-tool jj-skill jjw;
       });
 
     devShells = forAllSystems ({
