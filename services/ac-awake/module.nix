@@ -57,14 +57,25 @@ in {
       StandardErrorPath = cfg.logPath;
     };
 
-    launchd.user.agents.ac-awake-agent.serviceConfig = {
-      Label = "org.nixos.ac-awake.agent";
-      ProgramArguments =
-        ["/Applications/Nix Apps/AC Awake.app/Contents/MacOS/ACAwakeAgent"]
-        ++ lib.optional (!cfg.notifications.enable) "--no-notifications";
-      RunAtLoad = true;
-      KeepAlive = true;
-      LimitLoadToSessionType = "Aqua";
+    launchd.user.agents.ac-awake-agent = {
+      script = ''
+        version=$(/usr/bin/sw_vers -productVersion) || exit 1
+        if [ "''${version%%.*}" -lt 26 ]; then
+          exit 0
+        fi
+
+        exec ${lib.escapeShellArgs (
+          ["/Applications/Nix Apps/AC Awake.app/Contents/MacOS/ACAwakeAgent"]
+          ++ lib.optional (!cfg.notifications.enable) "--no-notifications"
+        )}
+      '';
+
+      serviceConfig = {
+        Label = "org.nixos.ac-awake.agent";
+        RunAtLoad = true;
+        KeepAlive.SuccessfulExit = false;
+        LimitLoadToSessionType = "Aqua";
+      };
     };
   };
 }
