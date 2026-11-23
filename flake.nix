@@ -52,6 +52,7 @@
     currentSystemNameModule = name: {_module.args.currentSystemName = name;};
 
     llmAgentsOverlay = final: _prev: {
+      antigravity-cli = llm-agents.packages.${final.stdenv.hostPlatform.system}.antigravity-cli;
       ccusage = llm-agents.packages.${final.stdenv.hostPlatform.system}.ccusage;
       claude-code = llm-agents.packages.${final.stdenv.hostPlatform.system}.claude-code;
       codex = llm-agents.packages.${final.stdenv.hostPlatform.system}.codex;

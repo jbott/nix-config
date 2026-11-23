@@ -14,6 +14,7 @@
 
     imports =
       [
+        ./programs/antigravity-cli.nix
         ./programs/atuin.nix
         ./programs/claude-code
         ./programs/codex.nix
