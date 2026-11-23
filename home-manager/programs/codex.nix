@@ -25,6 +25,7 @@ in {
       # app-server daemon, which would leak the first terminal's HC_TERMINAL_ID
       # (and other per-terminal env) into every other herdr-core session.
       features.daemon_auto_start = false;
+      features.tui_workspace = false;
 
       tui.status_line = statusLine;
     };
