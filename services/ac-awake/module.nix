@@ -39,18 +39,24 @@ in {
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [pkgs.ac-awake];
 
+    # Use `command` rather than ProgramArguments so nix-darwin wraps it in
+    # `wait4path /nix/store`. At boot launchd starts daemons before the Nix
+    # volume mounts; a bare store path fails to spawn and launchd does not
+    # retry, so the daemon never runs.
+    launchd.daemons.ac-awake.command = lib.escapeShellArgs (
+      [
+        (lib.getExe pkgs.ac-awake)
+        "daemon"
+        "--poll-secs"
+        (toString cfg.pollIntervalSecs)
+        "--battery-floor"
+        (toString cfg.batteryFloorPercent)
+      ]
+      ++ lib.optional (!cfg.sleepDisplayOnLidClose) "--no-display-sleep"
+    );
+
     launchd.daemons.ac-awake.serviceConfig = {
       Label = "org.nixos.ac-awake";
-      ProgramArguments =
-        [
-          (lib.getExe pkgs.ac-awake)
-          "daemon"
-          "--poll-secs"
-          (toString cfg.pollIntervalSecs)
-          "--battery-floor"
-          (toString cfg.batteryFloorPercent)
-        ]
-        ++ lib.optional (!cfg.sleepDisplayOnLidClose) "--no-display-sleep";
       RunAtLoad = true;
       KeepAlive = true;
       StandardOutPath = cfg.logPath;
