@@ -7,7 +7,6 @@
     finicky
     herdr-app
     iproute2mac
-    m1ddc
     utm
     # keep-sorted end
   ];
