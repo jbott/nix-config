@@ -8,11 +8,8 @@
 in {
   environment.systemPackages = with pkgs; [
     # keep-sorted start
-    bitwarden-cli
-    black
     btop
     ccusage
-    cdrtools
     claude-code
     dd-cli
     difftastic
@@ -26,9 +23,7 @@ in {
     fzf
     gh
     git
-    git-absorb
     glab-jj
-    gmailctl
     herdr-core
     htop
     jj-hunk-tool
@@ -42,7 +37,6 @@ in {
     mosh
     mtr
     neovim
-    nix-output-monitor
     nmap
     nvd
     poppler-utils
@@ -57,7 +51,6 @@ in {
     uhubctl
     uv
     vimv
-    vscode-langservers-extracted
     watch
     watchexec
     wget
