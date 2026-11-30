@@ -6,7 +6,8 @@ import IOKit.pwr_mgt
 
 enum Power {
     enum AssertionType: String {
-        case system = "PreventSystemSleep"
+        // PreventSystemSleep is ignored on battery, so `on` mode would not hold off idle sleep there.
+        case system = "PreventUserIdleSystemSleep"
         case display = "PreventUserIdleDisplaySleep"
     }
 
@@ -17,6 +18,38 @@ enum Power {
         guard let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else {
             throw AwakeError("read active power source")
         }
+        let rootDomain = try findRootDomain()
+        defer { IOObjectRelease(rootDomain) }
+
+        return try Snapshot(
+            onAC: CFEqual(source, kIOPSACPowerValue as CFString),
+            lidClosed: boolProperty("AppleClamshellState", on: rootDomain),
+            externalDisplay: externalDisplayConnected(),
+            batteryPercent: batteryPercent(from: info),
+            sleepDisabled: boolProperty("SleepDisabled", on: rootDomain),
+            lidCausesSleep: boolProperty("AppleClamshellCausesSleep", on: rootDomain)
+        )
+    }
+
+    /// Uses the kernel's clamshell sleep control rather than `pmset disablesleep`: it lives in
+    /// kernel memory, so a reboot clears it, and it leaves low-battery and manual sleep working.
+    static func setLidSleepDisabled(_ disabled: Bool) throws {
+        let rootDomain = try findRootDomain()
+        defer { IOObjectRelease(rootDomain) }
+        var connect: io_connect_t = 0
+        let opened = IOServiceOpen(rootDomain, mach_task_self_, 0, &connect)
+        guard opened == KERN_SUCCESS else {
+            throw AwakeError("open IOPMrootDomain: IOKit error \(hex(opened))")
+        }
+        defer { IOServiceClose(connect) }
+        var input: UInt64 = disabled ? 1 : 0
+        let result = IOConnectCallScalarMethod(connect, UInt32(kPMSetClamshellSleepState), &input, 1, nil, nil)
+        guard result == kIOReturnSuccess else {
+            throw AwakeError("set clamshell sleep state to \(input): IOKit error \(hex(result))")
+        }
+    }
+
+    private static func findRootDomain() throws -> io_service_t {
         guard let matching = IOServiceMatching("IOPMrootDomain") else {
             throw AwakeError("create IOPMrootDomain matching dictionary")
         }
@@ -24,15 +57,31 @@ enum Power {
         guard rootDomain != IO_OBJECT_NULL else {
             throw AwakeError("find IOPMrootDomain")
         }
-        defer { IOObjectRelease(rootDomain) }
+        return rootDomain
+    }
 
-        return try Snapshot(
-            onAC: CFEqual(source, kIOPSACPowerValue as CFString),
-            sleepDisabled: boolProperty("SleepDisabled", on: rootDomain),
-            lidClosed: boolProperty("AppleClamshellState", on: rootDomain),
-            lidCausesSleep: boolProperty("AppleClamshellCausesSleep", on: rootDomain),
-            batteryPercent: batteryPercent(from: info)
-        )
+    /// External display pipes exist whether or not a display is attached; only an attached
+    /// one has DisplayAttributes. Returns nil when no display pipes are found.
+    private static func externalDisplayConnected() -> Bool? {
+        guard let matching = IOServiceMatching("IOMobileFramebufferShim") else { return nil }
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
+            return nil
+        }
+        defer { IOObjectRelease(iterator) }
+        var found = false
+        var connected = false
+        var service = IOIteratorNext(iterator)
+        while service != IO_OBJECT_NULL {
+            found = true
+            if property("external", on: service).map({ CFEqual($0, kCFBooleanTrue) }) == true,
+               property("DisplayAttributes", on: service) != nil {
+                connected = true
+            }
+            IOObjectRelease(service)
+            service = IOIteratorNext(iterator)
+        }
+        return found ? connected : nil
     }
 
     private static func batteryPercent(from info: CFTypeRef) -> Int? {
@@ -47,10 +96,12 @@ enum Power {
         return nil
     }
 
+    private static func property(_ key: String, on service: io_service_t) -> CFTypeRef? {
+        IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+    }
+
     private static func boolProperty(_ key: String, on service: io_service_t) throws -> Bool? {
-        guard let value = IORegistryEntryCreateCFProperty(
-            service, key as CFString, kCFAllocatorDefault, 0
-        )?.takeRetainedValue() else { return nil }
+        guard let value = property(key, on: service) else { return nil }
         guard CFGetTypeID(value) == CFBooleanGetTypeID() else {
             throw AwakeError("IOPMrootDomain property \(key) is not a boolean")
         }
@@ -75,8 +126,11 @@ enum Power {
 
     private static func check(_ result: IOReturn, operation: String, type: AssertionType) throws {
         guard result == kIOReturnSuccess else {
-            let code = String(format: "0x%08x", UInt32(bitPattern: result))
-            throw AwakeError("\(operation) \(type.rawValue) assertion: IOKit error \(code)")
+            throw AwakeError("\(operation) \(type.rawValue) assertion: IOKit error \(hex(result))")
         }
+    }
+
+    private static func hex(_ result: Int32) -> String {
+        String(format: "0x%08x", UInt32(bitPattern: result))
     }
 }

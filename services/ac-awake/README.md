@@ -26,6 +26,23 @@ after a timer. `off` restores normal sleep. Turning on `display` also keeps the
 Mac awake if it was allowing sleep. The control commands and `--dry-run` work
 without `sudo`.
 
+## How it keeps the Mac awake
+
+The daemon holds a `PreventUserIdleSystemSleep` assertion and sets the kernel's
+clamshell sleep control (`kPMSetClamshellSleepState` on `IOPMrootDomain`), the
+same switch powerd uses when an external display is attached. It does not use
+`pmset disablesleep`. That flag is saved across reboots and blocks every kind of
+sleep, including low-battery sleep, so a crashed or missing daemon left the Mac
+unable to sleep at all. The daemon clears that flag at startup if it is set.
+
+The clamshell control is only kept in kernel memory, so a reboot clears it, and
+it never blocks low-battery, Apple menu, or power button sleep. Clearing it with
+the lid closed makes macOS sleep immediately. Restarting the daemon with the lid
+closed and no external display connected therefore puts the Mac to sleep.
+powerd can also clear the control, so the daemon sets it again on every check.
+If powerd clears it while the lid is closed, the Mac sleeps before the daemon can
+set it again.
+
 ## Control Center
 
 After login, open Control Center, choose Edit Controls, and add **Keep Awake**

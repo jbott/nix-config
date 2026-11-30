@@ -2,10 +2,17 @@ import ACAwakeIPC
 
 struct Snapshot {
     var onAC: Bool
-    var sleepDisabled: Bool?
     var lidClosed: Bool?
-    var lidCausesSleep: Bool?
+    var externalDisplay: Bool?
     var batteryPercent: Int? = nil
+    /// The persistent `pmset disablesleep` flag. ac-awake no longer sets it; the daemon only
+    /// clears a stale value at startup.
+    var sleepDisabled: Bool? = nil
+    /// Shown by `ac-awake status` only. ac-awake's own lid override also makes this false.
+    var lidCausesSleep: Bool? = nil
+
+    /// An external display on AC keeps a closed lid awake without ac-awake.
+    var desktopMode: Bool { onAC && externalDisplay != false }
 }
 
 enum Action: Equatable {
@@ -13,7 +20,7 @@ enum Action: Equatable {
     case releaseSystemAssertion
     case acquireDisplayAssertion
     case releaseDisplayAssertion
-    case setSleepDisabled(Bool)
+    case setLidSleepDisabled(Bool)
     case displaySleepNow
     case sleepNow
 }
@@ -30,7 +37,9 @@ struct Policy {
     private(set) var effectiveAwake = false
     private(set) var effectiveDisplayAwake = false
     private(set) var batteryCheckAt: SuspendingClock.Instant?
-    private var restores: [SuspendingClock.Instant] = []
+    /// The lid override last requested; nil until the first reconcile, so startup always
+    /// applies it and clears one left behind by a crashed daemon.
+    private(set) var lidSleepDisabled: Bool?
 
     init(noDisplaySleep: Bool = false, batteryFloorPercent: Int = 15) {
         self.noDisplaySleep = noDisplaySleep
@@ -110,7 +119,7 @@ struct Policy {
         }
         if !effectiveAwake { displayRequested = false }
 
-        let lidWouldCauseSleep = snapshot.lidClosed == true && snapshot.lidCausesSleep == true
+        let lidWouldCauseSleep = snapshot.lidClosed == true && !snapshot.desktopMode
         effectiveDisplayAwake = displayRequested && effectiveAwake && !lidWouldCauseSleep
 
         var actions: [Action] = []
@@ -120,9 +129,12 @@ struct Policy {
         if effectiveDisplayAwake != displayAssertionHeld {
             actions.append(effectiveDisplayAwake ? .acquireDisplayAssertion : .releaseDisplayAssertion)
         }
-        if snapshot.sleepDisabled != effectiveAwake
-            && (previous?.onAC != snapshot.onAC || wasAwake != effectiveAwake || canRestore(at: now)) {
-            actions.append(.setSleepDisabled(effectiveAwake))
+        // powerd sets the same kernel bit in desktop mode; leave it set there rather than
+        // clearing powerd's override.
+        let disableLidSleep = effectiveAwake || snapshot.desktopMode
+        if lidSleepDisabled != disableLidSleep {
+            lidSleepDisabled = disableLidSleep
+            actions.append(.setLidSleepDisabled(disableLidSleep))
         }
 
         if effectiveAwake {
@@ -164,20 +176,11 @@ struct Policy {
         }
     }
 
-    private mutating func canRestore(at now: SuspendingClock.Instant) -> Bool {
-        while let attempt = restores.first, attempt.duration(to: now) >= .seconds(10) {
-            restores.removeFirst()
-        }
-        guard restores.count < 5 else { return false }
-        restores.append(now)
-        return true
-    }
-
-    static func shutdown(systemAssertionHeld: Bool, displayAssertionHeld: Bool) -> [Action] {
+    func shutdown(systemAssertionHeld: Bool, displayAssertionHeld: Bool) -> [Action] {
         var actions: [Action] = []
         if displayAssertionHeld { actions.append(.releaseDisplayAssertion) }
         if systemAssertionHeld { actions.append(.releaseSystemAssertion) }
-        actions.append(.setSleepDisabled(false))
+        actions.append(.setLidSleepDisabled(snapshot?.desktopMode ?? false))
         return actions
     }
 }

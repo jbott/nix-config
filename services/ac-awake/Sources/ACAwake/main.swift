@@ -30,9 +30,10 @@ do {
         print(daemonStatus(IPC.readState()))
         print("Power source: \(snapshot.onAC ? "AC" : "Battery")")
         print("Battery: \(snapshot.batteryPercent.map { "\($0)%" } ?? "unknown")")
-        print("SleepDisabled: \(show(snapshot.sleepDisabled))")
+        print("External display: \(show(snapshot.externalDisplay))")
         print("AppleClamshellState: \(show(snapshot.lidClosed))")
         print("AppleClamshellCausesSleep: \(show(snapshot.lidCausesSleep))")
+        print("SleepDisabled (pmset, unused): \(show(snapshot.sleepDisabled))")
     case .control(let commands):
         guard var state = IPC.readState(), state.daemonRunning else {
             throw AwakeError("daemon is not running")

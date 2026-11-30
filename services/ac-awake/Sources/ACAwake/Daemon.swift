@@ -84,13 +84,24 @@ final class Daemon {
             stopping.reason = .shutdown
             logChanges(to: stopping)
             publish(stopping)
-            Policy.shutdown(
+            policy.shutdown(
                 systemAssertionHeld: assertions[.system] != nil,
                 displayAssertionHeld: assertions[.display] != nil
             ).forEach(apply)
             log("stopped")
         }
-        try reconcile(Power.snapshot())
+        let initial = try Power.snapshot()
+        if initial.sleepDisabled == true {
+            // Older versions kept the Mac awake with `pmset disablesleep`, which outlives the
+            // daemon and blocks every kind of sleep.
+            log("clearing SleepDisabled, which ac-awake no longer uses")
+            do {
+                try pmset(["-a", "disablesleep", "0"])
+            } catch {
+                log("\(error)", isError: true)
+            }
+        }
+        try reconcile(initial)
         while !shutdownRequested {
             CFRunLoopRun()
             if !shutdownRequested, let snapshot = readSnapshot() {
@@ -162,12 +173,15 @@ final class Daemon {
                 log(next.reason == .timerExpired ? "timer expired" : "timer cleared")
             }
         }
-        for action in actions {
-            if state.daemonRunning, state.effectiveAwake == next.effectiveAwake, state.onAC == next.onAC,
-               case .setSleepDisabled(let disabled) = action {
-                log("repairing SleepDisabled override (expected \(disabled))")
+        actions.forEach(apply)
+        if policy.lidSleepDisabled == true, !actions.contains(.setLidSleepDisabled(true)), !options.dryRun {
+            // powerd clears the shared bit when its own reason for setting it ends. Setting it
+            // again is idempotent, and the kernel offers no way to read it back.
+            do {
+                try Power.setLidSleepDisabled(true)
+            } catch {
+                log("\(error)", isError: true)
             }
-            apply(action)
         }
         if command != nil || next != state { publish(next) }
 
@@ -243,8 +257,14 @@ final class Daemon {
                 try acquire(.display)
             case .releaseDisplayAssertion:
                 try release(.display)
-            case .setSleepDisabled(let disabled):
-                try pmset(["-a", "disablesleep", disabled ? "1" : "0"])
+            case .setLidSleepDisabled(let disabled):
+                let change = disabled ? "disable lid sleep" : "restore lid sleep"
+                if options.dryRun {
+                    log("dry-run: would \(change)")
+                } else {
+                    try Power.setLidSleepDisabled(disabled)
+                    log(disabled ? "lid sleep disabled" : "lid sleep restored")
+                }
             case .displaySleepNow:
                 try pmset(["displaysleepnow"])
             case .sleepNow:
