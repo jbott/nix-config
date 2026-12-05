@@ -2,6 +2,7 @@
   config,
   lib,
   currentSystemName,
+  inputs,
   modulesPath,
   pkgs,
   ...
@@ -49,6 +50,22 @@
 
   # Enable linger so systemd user units start at boot
   users.users.jbo.linger = true;
+
+  home-manager.users.jbo = {
+    imports = [inputs.rex.homeManagerModules.default];
+    services.rex = {
+      enable = true;
+      # Rex runs its own tsnet node: https://ha-rex.<tailnet>.ts.net
+      tailscale = {
+        enable = true;
+        hostname = "ha-rex";
+      };
+    };
+    programs.ssh = {
+      enable = true;
+      enableDefaultConfig = false;
+    };
+  };
 
   # A backstop for all user work, including interactive tmux scopes that are
   # outside swarm.service. Swarm has its own smaller limit below.

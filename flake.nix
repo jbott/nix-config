@@ -27,6 +27,10 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    rex = {
+      url = "https://pkgs.superlogical.com/rex/nix/stable.tar.gz";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     treefmt-nix = {
       url = "github:numtide/treefmt-nix";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -44,6 +48,7 @@
     nix-darwin,
     nix-rosetta-builder,
     nixpkgs,
+    rex,
     treefmt-nix,
   } @ inputs: let
     inherit (nix-darwin.lib) darwinSystem;
