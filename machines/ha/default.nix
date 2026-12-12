@@ -26,6 +26,10 @@
   };
   boot.loader.efi.canTouchEfiVariables = true;
 
+  # OpenZFS lets the ARC grow to nearly all of RAM by default. Cap it so memory
+  # stays available for processes instead of being reclaimed under pressure.
+  boot.kernelParams = ["zfs.zfs_arc_max=${toString (4 * 1024 * 1024 * 1024)}"];
+
   networking.hostName = currentSystemName;
   networking.hostId = "befff1e1";
 
@@ -67,23 +71,18 @@
     };
   };
 
-  # A backstop for all user work, including interactive tmux scopes that are
-  # outside swarm.service. Swarm has its own smaller limit below.
-  systemd.slices.user.sliceConfig = {
-    CPUQuota = "250%";
-    MemoryHigh = "8G";
-    MemoryMax = "10G";
-  };
-
-  # swarm's unit lives in jbo's home directory. Add limits as a drop-in so
-  # they apply without replacing its unit or release override.
-  systemd.user.units."swarm.service" = {
+  # Cap jbo's user manager (Rex terminals, tmux, agents, daemons), not
+  # user.slice: every login, root included, lives in user.slice, so a cap there
+  # lets one runaway job lock out ssh and the console. MemoryMax, not
+  # MemoryHigh: at the limit the kernel OOM-kills the biggest process instead
+  # of throttling everything indefinitely. Written as raw text because
+  # systemd.services would also put PATH etc. into the user manager's environment.
+  systemd.units."user@1000.service" = {
     overrideStrategy = "asDropin";
     text = ''
       [Service]
-      CPUQuota=150%
-      MemoryHigh=4G
-      MemoryMax=6G
+      CPUQuota=250%
+      MemoryMax=12G
     '';
   };
 
