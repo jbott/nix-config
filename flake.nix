@@ -188,16 +188,17 @@
       # The rosetta builder VM image is aarch64-linux but lives in the darwin
       # system closure. Mac CI runners can't build it, so the aarch64-linux job
       # builds it and pushes it to the binary cache for the darwin job to fetch.
-      rosettaBuilderImages = lib.concatMapAttrs (name: host: let
-        cfg = host.config.nix-rosetta-builder;
-      in
-        lib.optionalAttrs (cfg.enable && system == "aarch64-linux") {
-          "rosetta-builder-image-${name}" = nix-rosetta-builder.packages.${system}.image.override {
-            debugInsecurely = false;
-            inherit (cfg) onDemand onDemandLingerMinutes potentiallyInsecureExtraNixosModule;
-          };
-        })
-      self.darwinConfigurations;
+      rosettaBuilderImages =
+        lib.concatMapAttrs (name: host: let
+          cfg = host.config.nix-rosetta-builder;
+        in
+          lib.optionalAttrs (cfg.enable && system == "aarch64-linux") {
+            "rosetta-builder-image-${name}" = nix-rosetta-builder.packages.${system}.image.override {
+              debugInsecurely = false;
+              inherit (cfg) onDemand onDemandLingerMinutes potentiallyInsecureExtraNixosModule;
+            };
+          })
+        self.darwinConfigurations;
     in
       {
         formatting = (treefmtEval pkgs).config.build.check self;
